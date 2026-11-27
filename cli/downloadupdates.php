@@ -23,11 +23,12 @@
  * @license     https://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 
+use tool_updatepluginscli\local\updater;
+
 define('CLI_SCRIPT', true);
 
 require(__DIR__ . '/../../../../config.php');
 require_once($CFG->libdir . '/clilib.php');
-require_once(__DIR__ . '/../lib.php');
 
 // Get the cli options.
 [$options, $unrecognized] = cli_get_params(
@@ -35,7 +36,10 @@ require_once(__DIR__ . '/../lib.php');
         'help' => false,
         'custom' => null,
         'strict-all' => false,
-        'override-config' => null,
+        'override-config' => false,
+        'exclude' => '',
+        'include-vcs' => false,
+        'force' => false,
     ],
     [
         'h' => 'help',
@@ -43,45 +47,46 @@ require_once(__DIR__ . '/../lib.php');
     ],
 );
 
-$help = <<<HELP
-Script to download available updates.
-
-Arguments:
-- "custom" / "c" (optional)
-    Download available updates to only defined plugin. The value must be in format of "name" or "name:version".
-    If ":version" not specified, it will update the latest version.
-    For example: --custom=mod_forum:2025041400 OR --custom=mod_forum
-- "strict-all" (optional, default: false)
-    Set to "true" to make the script prematurely terminate if some plugins cannot be downloaded.
-- "override-config" (optional, default: false)
-    Set to "true" to override the value of \$CFG->disableupdateautodeploy in config.php, which interrupts remote installation.
-    (This won't change config.php file content, it overrides only in CLI session.)
-HELP;
-
 if ($unrecognized) {
     $unrecognized = implode("\n\t", $unrecognized);
     cli_error(get_string('cliunknowoption', 'admin', $unrecognized));
 }
 
 if ($options['help']) {
-    cli_writeln($help);
-    die();
+    cli_writeln(get_string('clihelpdownload', 'tool_updatepluginscli'));
+    exit(0);
 }
 
-$disableupdateautodeploy = isset($CFG->disableupdateautodeploy) && $CFG->disableupdateautodeploy;
-$rewriteconfig = !is_null($options['override-config']);
-if ($disableupdateautodeploy) {
-    if ($rewriteconfig) {
-        unset($CFG->disableupdateautodeploy);
-    } else {
-        cli_writeln('');
-        cli_writeln('*** WARNING ***');
-        cli_writeln(
-            '$CFG->disableupdateautodeploy is set to false which will fail the remote installation.'
-            . ' Add flag --override-config to the CLI command to override the configuration value.'
-        );
-        cli_writeln('');
+foreach (['strict-all', 'override-config', 'include-vcs', 'force'] as $flag) {
+    $options[$flag] = updater::parse_bool($options[$flag]);
+    if ($options[$flag] === null) {
+        cli_error(get_string('invalidbool', 'tool_updatepluginscli', $flag));
     }
+}
+
+if ($options['custom'] === true) {
+    cli_error(get_string('customempty', 'tool_updatepluginscli'));
+}
+if ($options['force'] && !$options['custom']) {
+    cli_error(get_string('forcewithoutcustom', 'tool_updatepluginscli'));
+}
+
+$patterns = updater::get_excluded_patterns($options['exclude'] === true ? '' : $options['exclude']);
+if ($invalid = updater::get_invalid_patterns($patterns)) {
+    cli_error(get_string('excludedinvalid', 'tool_updatepluginscli', implode(', ', $invalid)));
+}
+
+if (!\core\update\checker::instance()->enabled()) {
+    cli_error(get_string('updatenotificationsdisabled', 'tool_updatepluginscli'));
+}
+
+if (!empty($CFG->disableupdateautodeploy)) {
+    if (!$options['override-config']) {
+        cli_error(get_string('autodeploydisabled', 'tool_updatepluginscli'));
+    }
+    // Overrides the value for this CLI run only; config.php is not changed.
+    unset($CFG->disableupdateautodeploy);
+    cli_writeln(get_string('autodeployoverridden', 'tool_updatepluginscli'));
 }
 
 $pluginmanager = \core\plugin_manager::instance();
@@ -90,37 +95,53 @@ $pluginmanager = \core\plugin_manager::instance();
 $updates = [];
 
 if ($options['custom']) {
-    $components = explode(':', $options['custom']);
-    [$component] = $components;
-    $version = isset($components[1]) ? $components[1] : null;
+    $parts = explode(':', $options['custom']);
+    $component = \core_component::normalize_componentname(trim($parts[0]));
+    $version = isset($parts[1]) ? trim($parts[1]) : null;
     $plugininfo = $pluginmanager->get_plugin_info($component);
     if (!$plugininfo) {
-        cli_error('Plugin not found');
-        die();
+        cli_error(get_string('pluginnotfound', 'tool_updatepluginscli', $component));
+    }
+    $hold = updater::get_hold($pluginmanager, $component, $patterns, $options['include-vcs']);
+    if ($hold) {
+        if (!$options['force']) {
+            cli_error(get_string('customheld', 'tool_updatepluginscli', (object) [
+                'component' => $component,
+                'reason' => updater::describe_hold($hold),
+            ]));
+        }
+        cli_writeln(get_string('customforced', 'tool_updatepluginscli', (object) [
+            'component' => $component,
+            'reason' => updater::describe_hold($hold),
+        ]));
     }
     if ($version) {
-        $availableupdates = $plugininfo->available_updates();
-        if ($availableupdates) {
-            foreach ($availableupdates as $update) {
-                if ($update->version == $version) {
-                    $updates[] = $update;
-                    break;
-                }
+        foreach ($plugininfo->available_updates() ?? [] as $update) {
+            if ((string) $update->version === $version) {
+                $updates[] = $update;
+                break;
             }
         }
-    } else {
-        $update = tool_updatepluginscli_getlatestupdate($plugininfo);
-        if ($update) {
-            $updates[] = $update;
-        }
+    } else if ($update = updater::get_latest_update($plugininfo)) {
+        $updates[] = $update;
     }
 } else {
     foreach ($pluginmanager->get_plugins(true) as $plugins) {
         foreach ($plugins as $plugin) {
-            $update = tool_updatepluginscli_getlatestupdate($plugin);
-            if ($update) {
-                $updates[] = $update;
+            $update = updater::get_latest_update($plugin);
+            if (!$update) {
+                continue;
             }
+            $hold = updater::get_hold($pluginmanager, $plugin->component, $patterns, $options['include-vcs']);
+            if ($hold) {
+                cli_writeln(get_string('heldback', 'tool_updatepluginscli', (object) [
+                    'component' => $plugin->component,
+                    'version' => $update->version,
+                    'reason' => updater::describe_hold($hold),
+                ]));
+                continue;
+            }
+            $updates[] = $update;
         }
     }
 }
@@ -128,36 +149,31 @@ if ($options['custom']) {
 /** @var \core\update\remote_info[] $installables */
 $installables = [];
 foreach ($updates as $update) {
-    cli_write("Preparing {$update->component} ({$update->version})...");
-    $installable = tool_updatepluginscli_getremoteupdate($pluginmanager, $update);
+    cli_write(get_string('preparing', 'tool_updatepluginscli', (object) [
+        'component' => $update->component,
+        'version' => $update->version,
+    ]));
+    $reason = null;
+    $installable = updater::get_remote_update($pluginmanager, $update, $reason);
     if ($installable) {
         $installables[] = $installable;
-        cli_writeln('READY');
+        cli_writeln(get_string('ready', 'tool_updatepluginscli'));
     } else {
-        cli_writeln('SKIPPED (cannot update remotely)');
+        cli_writeln(get_string('skipped', 'tool_updatepluginscli', updater::describe_reason($reason)));
         if ($options['strict-all']) {
-            cli_error("Script ends because {$update->component} cannot be updated remotely.");
-            die();
+            cli_error(get_string('strictstop', 'tool_updatepluginscli', $update->component));
         }
     }
 }
 
 if (!count($installables)) {
-    cli_writeln('Script terminates as there are no plugins to install.');
-    die();
+    cli_writeln(get_string('nothingtoinstall', 'tool_updatepluginscli'));
+    exit(0);
 }
 
-cli_write('Installing...');
-$success = $pluginmanager->install_plugins($installables, true, true);
-if ($success) {
-    cli_writeln('OK');
-} else {
-    cli_error('Plugin manager returns an unsuccessful result when tryin to install the plugins.');
-    die();
+cli_write(get_string('installing', 'tool_updatepluginscli'));
+if (!$pluginmanager->install_plugins($installables, true, true)) {
+    cli_error(get_string('installfailed', 'tool_updatepluginscli'));
 }
-
-cli_writeln(
-    'Plugins have been installed.'
-    . ' Please run "admin/cli/upgrade.php" script or go to site administration in browser'
-    . ' to upgrade the database.'
-);
+cli_writeln(get_string('ok', 'tool_updatepluginscli'));
+cli_writeln(get_string('installed', 'tool_updatepluginscli'));

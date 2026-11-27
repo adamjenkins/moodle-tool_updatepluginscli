@@ -24,35 +24,25 @@
 
 /**
  * Get update info with the highest version value, or null if no updates available.
+ *
+ * Kept for backwards compatibility; new code should use \tool_updatepluginscli\local\updater::get_latest_update().
+ *
  * @param \core\plugininfo\base $plugin
  * @return \core\update\info|null
  */
 function tool_updatepluginscli_getlatestupdate($plugin) {
-    $availableupdates = $plugin->available_updates();
-    if (!$availableupdates) {
-        return null;
-    }
-    /** @var \core\update\info|null $maxupdate */
-    $maxupdate = null;
-    foreach ($availableupdates as $update) {
-        if (!is_null($maxupdate) && $maxupdate->version > $update->version) {
-            continue;
-        }
-        $maxupdate = $update;
-    }
-    return $maxupdate;
+    return \tool_updatepluginscli\local\updater::get_latest_update($plugin);
 }
 
 /**
  * Get remote update info from an update info, or false if remote plugin is not installable.
+ *
+ * Kept for backwards compatibility; new code should use \tool_updatepluginscli\local\updater::get_remote_update().
+ *
  * @param \core\plugin_manager $pluginmanager
  * @param \core\update\info $updateinfo
  * @return \core\update\remote_info|bool
  */
 function tool_updatepluginscli_getremoteupdate($pluginmanager, $updateinfo) {
-    if (!$pluginmanager->is_remote_plugin_installable($updateinfo->component, $updateinfo->version)) {
-        return false;
-    }
-    $remoteinfo = $pluginmanager->get_remote_plugin_info($updateinfo->component, $updateinfo->version, true);
-    return $remoteinfo ? $remoteinfo : false;
+    return \tool_updatepluginscli\local\updater::get_remote_update($pluginmanager, $updateinfo);
 }
