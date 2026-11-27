@@ -2,7 +2,7 @@
 
 All notable changes to `tool_updatepluginscli` are documented in this file.
 
-## [Unreleased]
+## [1.1.0] - 2026-11-27
 
 ### Added
 

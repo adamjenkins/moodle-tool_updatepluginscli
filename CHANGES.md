@@ -1,6 +1,6 @@
 # Changes
 
-## Unreleased
+## v1.1.0
 
 - New setting "Plugins never to update" (Site administration > Plugins > Admin tools > Update Plugins CLI): tick
   the additional plugins that `downloadupdates.php` must never update. The page shows a ready-made config.php line
