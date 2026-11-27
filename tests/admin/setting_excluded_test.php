@@ -16,6 +16,7 @@
 
 namespace tool_updatepluginscli\admin;
 
+#[\PHPUnit\Framework\Attributes\CoversClass(setting_excluded::class)]
 /**
  * Tests for the excluded-plugins checkbox setting and its settings page.
  *
@@ -24,7 +25,6 @@ namespace tool_updatepluginscli\admin;
  * @license     https://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  * @covers      \tool_updatepluginscli\admin\setting_excluded
  */
-#[\PHPUnit\Framework\Attributes\CoversClass(setting_excluded::class)]
 final class setting_excluded_test extends \advanced_testcase {
     /**
      * Load the admin library the setting classes live in.

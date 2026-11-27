@@ -18,6 +18,7 @@ namespace tool_updatepluginscli\local;
 
 use core\update\info;
 
+#[\PHPUnit\Framework\Attributes\CoversClass(updater::class)]
 /**
  * Tests for the CLI updater helpers.
  *
@@ -26,7 +27,6 @@ use core\update\info;
  * @license     https://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  * @covers      \tool_updatepluginscli\local\updater
  */
-#[\PHPUnit\Framework\Attributes\CoversClass(updater::class)]
 final class updater_test extends \advanced_testcase {
     /**
      * Boolean flags read the strings cli_get_params() returns for --flag=value.
